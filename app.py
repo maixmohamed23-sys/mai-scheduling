@@ -7,6 +7,9 @@ import engine as E
 import data_io as D
 import charts as C
 import report as R
+import ui
+import page_run
+import page_thesis
 
 HERE = Path(__file__).resolve().parent
 ICON, LOGO = E.find_file('icon.png', 'assets'), E.find_file('logo_wide.png', 'assets')
@@ -15,19 +18,7 @@ if not E.ORIGINAL_ZIP.is_file():
     st.error('The original dataset file "Data for Flexible Packaging Scheduling.zip" is missing from the app files. '
              'Upload it to the GitHub repository (top level or a folder named data), then reload this page.')
     st.stop()
-st.markdown("""<style>
- .block-container {padding-top: 1.6rem;}
- div[data-testid="stMetric"] {background:#f3f6fb;border:1px solid #e3e9f3;border-radius:12px;padding:12px 16px;}
- div[data-testid="stMetricLabel"] p {font-size:0.85rem;color:#555;}
- .mai-note {color:#555;font-size:0.88rem;}
- .mai-cards {display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:8px 0 14px;}
- .mai-card {background:#f3f6fb;border:1px solid #e3e9f3;border-radius:12px;padding:12px 14px;}
- .mai-card-t {font-size:0.82rem;color:#555;margin-bottom:2px;}
- .mai-card-v {font-size:1.6rem;font-weight:700;color:#0f2a4a;margin-bottom:6px;}
- .mai-chip {display:inline-flex;align-items:center;gap:5px;font-size:0.75rem;border:1px solid;border-radius:999px;padding:1px 8px;margin:2px 4px 0 0;background:white;}
- .mai-chip i {display:inline-block;width:8px;height:8px;border-radius:2px;}
- .mai-badge {display:inline-block;padding:2px 10px;border-radius:999px;font-size:0.8rem;font-weight:600;}
-</style>""", unsafe_allow_html=True)
+ui.css()
 
 # ---------------- dataset handling ----------------
 @st.cache_resource(show_spinner='Loading the factory data…', max_entries=8)
@@ -52,100 +43,18 @@ def set_dataset(zip_bytes, name):
 with st.sidebar:
     if LOGO.is_file(): st.image(str(LOGO), width='stretch')
     else: st.markdown('### Mai Scheduling')
-    page = st.radio('Page', ['Run a scenario', 'Data', 'About the method'], label_visibility='collapsed')
+    page = st.radio('Page', ['Run a scenario', 'Thesis results', 'Data', 'About the method'], label_visibility='collapsed')
+    unit = st.segmented_control('Show times in', ['days', 'hours', 'minutes'], default='days', key='unit') or 'days'
     color = '#e6f4ea;color:#0a6b2d' if sim.is_original else '#fff4e0;color:#8a5a00'
     st.markdown(f"<span class='mai-badge' style='background:{color}'>Dataset: {st.session_state.zip_name}</span>", unsafe_allow_html=True)
     st.caption(f'{len(sim.jobs)} orders · {len(sim.M.machine_map)} machines')
 
 # ====================================================================================================
 if page == 'Run a scenario':
-    st.title('What happens when an urgent order arrives?')
-    st.markdown("<p class='mai-note'>Pick an order to become urgent and when it arrives. Each method reschedules the factory from the "
-                "<b>same state</b>, keeps work that has already started, and every schedule is checked automatically.</p>", unsafe_allow_html=True)
-    with st.sidebar.form('scenario'):
-        st.markdown('**Scenario**')
-        urgent_label = st.selectbox('Urgent order', [sim.job_label(k) for k in sim.job_order],
-                                    index=sim.job_order.index('J8') if 'J8' in sim.jobs else 0)
-        fraction = st.slider('Arrival point', 0.05, 0.95, 0.20, 0.05,
-                             help='Share of the time between the order arriving and its due date. 0.20–0.95 reproduces the 944 original thesis scenarios.')
-        methods = st.multiselect('Methods to compare', E.ALL_METHODS, default=['EDD', 'Least Slack', 'ATC (priority-weighted)', E.CPSAT])
-        with st.expander('Stress test & optimizer'):
-            stress = st.toggle("Change the urgent order's deadline")
-            slack_h = st.number_input('Urgent slack at arrival (hours)', -240.0, 480.0, -1.0, 1.0, help='Negative = cannot be on time even with no waiting.')
-            budget = st.slider('CP-SAT seconds per solve', 2, 30, 12, help='The thesis used 12 s.')
-        go = st.form_submit_button('▶ Run scenario', type='primary', width='stretch')
-    urgent = urgent_label.split('  ')[0]
-    sid = sim.scenario_id(urgent, round(fraction, 2))
-    st.sidebar.caption(f"Arrival: day {sim.arrival_time(urgent, round(fraction, 2)) / 1440:.1f} · "
-                       + (f'original thesis scenario {sid}' if sid else 'custom scenario'))
-    if go:
-        if not methods:
-            st.warning('Choose at least one method.')
-        else:
-            with st.spinner('Scheduling… (CP-SAT can take up to a minute when many orders arrive later)'):
-                st.session_state.res = sim.run_scenario(urgent, round(fraction, 2), methods,
-                                                        slack_override=slack_h * 60 if stress else None, cp_budget_s=budget)
-    res = st.session_state.get('res')
-    if not res:
-        st.info('Choose a scenario in the left panel and press **▶ Run scenario**. Tip: try order J7 (the large order that drives most lateness) or the stress test.')
-    if res:
-        i, k = res['info'], res['kpi']
-        ok = k[k['Schedule check'] == 'PASS']
-        scen = (f"original scenario **{i['Original scenario']}**" if i['Original scenario'] else
-                '**stress test** (deadline changed)' if i['Deadline changed'] else '**custom scenario**')
-        st.subheader(f"Urgent order {i['Urgent order']} arrives on day {i['Arrival (min)'] / 1440:.1f} · {scen}")
-        st.markdown(f"At that moment {i['Released_Jobs']} orders are in the system, {i['Completed_Jobs']} are finished, "
-                    f"{i['Busy_Machines']} machines are busy, and {i['Later arrivals']} more orders arrive later. "
-                    f"The urgent order's slack is **{i['Urgent_Slack'] / 60:,.0f} hours** "
-                    f"({'it cannot be on time even with no waiting' if i['Urgent_Slack'] < 0 else 'it can be on time if scheduled well'}). "
-                    f"Schedule checks: **{len(ok)} of {len(k)} passed**.")
-        best = E.best_per_kpi(k)
-        if best:
-            cards = []
-            for lab, title, fmt in [('Total tardiness (min)', 'Lowest total lateness', '{:,.0f} min'), ('Urgent order tardiness (min)', 'Lowest urgent-order lateness', '{:,.0f} min'),
-                                    ('Makespan (min)', 'Earliest finish of all orders', '{:,.1f} days'), ('On-time orders', 'Most orders on time', '{:.0f} of ' + str(len(sim.jobs)))]:
-                names, v = best[lab]
-                val = fmt.format(v / 1440 if 'days' in fmt else v)
-                chips = ''.join(f"<span class='mai-chip' style='border-color:{C.COLORS[n]}'><i style='background:{C.COLORS[n]}'></i>{n}</span>" for n in names)
-                cards.append(f"<div class='mai-card'><div class='mai-card-t'>{title}</div><div class='mai-card-v'>{val}</div><div>{chips}</div></div>")
-            st.markdown("<div class='mai-cards'>" + ''.join(cards) + "</div>", unsafe_allow_html=True)
-        t1, t2, t3, t4, t5 = st.tabs(['📊 Comparison', '🏭 Machine activity', '🗓️ Order timeline', '📋 Results table', '⬇️ Downloads'])
-        with t1:
-            if len(ok): st.plotly_chart(C.kpi_bars(k), width='stretch')
-            st.caption('Lower is better for all three. Hover over a bar for the exact value.')
-        options = list(res['schedules'])
-        with t2:
-            if options:
-                m2 = st.selectbox('Method', options, key='m_gantt')
-                st.plotly_chart(C.gantt(res, m2), width='stretch')
-                st.caption('Grey = work that had started before the urgent order arrived (kept unchanged). Black = the urgent order. Hover over a bar for details.')
-        with t3:
-            if options:
-                m3 = st.selectbox('Method', options, key='m_timeline')
-                st.plotly_chart(C.timeline(res, m3), width='stretch')
-                st.caption('Each line runs from when the order arrives to when it is finished. ✕ = finished late; | = due date.')
-        with t4:
-            show = k.reindex(columns=['Method', 'Total tardiness (min)', 'Urgent order tardiness (min)', 'Makespan (min)', 'On-time orders',
-                                      'Orders late > 24 h', 'Orders late > 48 h', 'Orders late > 72 h', 'Priority-weighted tardiness',
-                                      'Schedule check', 'Run time (s)', 'Notes'])
-            st.dataframe(show, hide_index=True, width='stretch',
-                         column_config={c: st.column_config.NumberColumn(format='%.1f') for c in ['Total tardiness (min)', 'Urgent order tardiness (min)', 'Makespan (min)', 'Priority-weighted tardiness']})
-            st.caption('Orders late > 24/48/72 h are cancellation **what-if** counts with assumed thresholds, not observed customer data. '
-                       'Priority-weighted tardiness uses weight 6 − priority (priority 1 counts 5×).')
-        with t5:
-            d1, d2, d3 = st.columns(3)
-            pdf_method = options[0] if options else None
-            if options:
-                pdf_method = d1.selectbox('Method for the PDF charts', options, key='m_pdf')
-                if d1.button('📄 Prepare PDF report', width='stretch'):
-                    with st.spinner('Building the PDF…'):
-                        st.session_state.pdf = (id(res), pdf_method, R.build_pdf(res, pdf_method))
-                p = st.session_state.get('pdf')
-                if p and p[0] == id(res):
-                    d1.download_button(f'⬇️ Download PDF ({p[1]})', p[2], file_name=f"Mai_report_{i['Urgent order']}_{i['Arrival fraction']:.2f}.pdf",
-                                       mime='application/pdf', width='stretch', type='primary')
-                d2.download_button('Schedules (CSV)', pd.concat(res['schedules'].values()).to_csv(index=False), file_name='schedules.csv', width='stretch')
-            d3.download_button('KPIs (CSV)', k.to_csv(index=False), file_name='kpis.csv', width='stretch')
+    page_run.render(sim, unit)
+
+elif page == 'Thesis results':
+    page_thesis.render(unit)
 
 # ====================================================================================================
 elif page == 'Data':

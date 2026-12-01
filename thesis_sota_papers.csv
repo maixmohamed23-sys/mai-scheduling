@@ -1,0 +1,21 @@
+#,Paper,Year,Study type,ML / learning model (verified),Decision the method makes (verified),Technique family,Decision category,Static or dynamic,Verification status
+1,Zeiträg & Figueira,2023.0,Primary experiment,"Genetic programming (evolutionary search, not a trained ML model)",Evolves dispatching rules (priority functions) that rank waiting jobs when a machine becomes idle,Evolutionary (GP),Evolves a priority rule,Static,Verified
+2,Zhang et al.,2020.0,Primary experiment,Graph Isomorphism Network + PPO (actor-critic),Selects the next operation directly at each dispatch step,Policy gradient / actor-critic,Selects next operation directly,Static,Verified
+3,Dauzère-Pérès et al.,2024.0,Review,Not applicable,Literature synthesis,Review,Literature synthesis,Not applicable,Verified
+4,Xie et al.,2019.0,Review,Not applicable,Literature synthesis,Review,Literature synthesis,Not applicable,Verified
+5,Meilanitasari & Shin,2021.0,Review,Not applicable,Literature synthesis,Review,Literature synthesis,Not applicable,Verified
+6,Ouelhadj & Petrovic,2009.0,Review,Not applicable,Literature synthesis,Review,Literature synthesis,Not applicable,Verified
+7,Aytug et al.,2005.0,Review,Not applicable,Literature synthesis,Review,Literature synthesis,Not applicable,Verified
+8,Hubbs et al.,2020.0,Primary experiment,Advantage Actor-Critic (A2C),"Builds the production schedule (which product to make) under uncertain demand, compared with rolling/shrinking-horizon MILP",Policy gradient / actor-critic,Builds production schedule,Dynamic / uncertain,Partly verified
+9,Hubert et al.,2023.0,Primary experiment,Not stated in the abstract (DRL algorithm unverified),Schedules a fill-and-finish batch production plant,"RL, algorithm unverified",Builds production schedule,Not stated,Partly verified
+10,"Wang, Pan & Wang",2021.0,Review,Not applicable,Literature synthesis,Review,Literature synthesis,Not applicable,Verified
+11,Panzer & Bender,2022.0,Review,Not applicable,Literature synthesis,Review,Literature synthesis,Not applicable,Verified
+12,"Liu, Chang & Tseng",2020.0,Primary experiment,"Asynchronous DDPG (actor-critic, CNN layers, parallel training)","Selects a dispatching rule (e.g. SPT, FIFO) at each decision",Policy gradient / actor-critic,Selects a dispatching rule,Static and dynamic,Verified
+13,Chang et al.,2022.0,Primary experiment,"Double Deep Q-Network (DDQN), soft ε-greedy","Selects one of 4 composite dispatching rules; each rule picks an operation, then a machine",Value-based (DQN family),Selects a dispatching rule,Dynamic / uncertain,Verified
+14,Gui et al.,2023.0,Primary experiment,Deep Deterministic Policy Gradient (DDPG),Outputs continuous weights that combine single dispatching rules into a composite rule,Policy gradient / actor-critic,Sets rule weights / parameters,Dynamic / uncertain,Verified
+15,Ren & Liu,2024.0,Primary experiment,Dueling Double Deep Q-Network (D3QN),Selects a scheduling rule at each rescheduling point,Value-based (DQN family),Selects a dispatching rule,Dynamic / uncertain,Verified
+16,"van Remmerden, Bukhsh & Zhang",2025.0,Primary experiment,Maskable QRDQN and discrete maskable SAC with Conservative Q-Learning (CQL),Selects the next operation (learned dispatching) from previously generated solutions,Offline RL (value-based + actor-critic),Selects next operation directly,Static,Verified
+17,"Ngwu, Liu & Wu",2025.0,Review,Not applicable,Literature synthesis,Review,Literature synthesis,Not applicable,Verified
+18,Momenikorbekandi & Kalganova,2025.0,Review,Not applicable,Literature synthesis,Review,Literature synthesis,Not applicable,Verified
+19,Heger & Voss,2023.0,Primary experiment,RL agent (algorithm not named in the abstract),Adjusts the k-values of the ATCS sequencing rule dynamically,"RL, algorithm unverified",Sets rule weights / parameters,Dynamic / uncertain,Partly verified
+20,"Alabajee, Fadhil & Alsarraj",2020.0,Review,Not applicable,Literature synthesis,Review,Literature synthesis,Not applicable,Verified

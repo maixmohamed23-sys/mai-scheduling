@@ -153,6 +153,34 @@ class Simulator:
                 'machines': sorted(M.machine_map, key=lambda m: int(''.join(ch for ch in m if ch.isdigit()) or 0)),
                 'solver_log': pd.DataFrame(log)}
 
+    # ---- extra analyses for the app ------------------------------------------------------------
+    def sweep(self, urgent, methods, fractions=None, cp_budget_s=5, progress=None):
+        """Run the same urgent order at several arrival points (default: the 16 original ones)."""
+        fractions = fractions or ORIGINAL_FRACTIONS
+        rows = []
+        for n, f in enumerate(fractions):
+            r = self.run_scenario(urgent, f, methods, cp_budget_s=cp_budget_s)
+            for row in r['kpi'].to_dict('records'):
+                rows.append({'Arrival point': f, 'Arrival day': r['arrival'] / 1440, **row})
+            if progress: progress((n + 1) / len(fractions))
+        return pd.DataFrame(rows)
+
+    def utilization(self, res, method):
+        """Share of time each machine is busy between the urgent arrival and the end of the schedule."""
+        P = res['schedules'][method]; a = res['arrival']; end = P.Finish.max()
+        span = max(end - a, 1e-9); out = []
+        for m in res['machines']:
+            q = P[P.Machine == m]
+            busy = float((q.Finish.clip(lower=a) - q.Start.clip(lower=a)).clip(lower=0).sum())
+            out.append({'Machine': m, 'Name': self.M.machine_map[m]['Machine_Name'], 'Utilization': busy / span,
+                        'Operations after arrival': int((q.Start >= a).sum())})
+        return pd.DataFrame(out)
+
+    def stages(self):
+        """Process stages and their machines, in route order."""
+        names = {'P1': 'Printing', 'P2': 'Dry lamination', 'P3': 'Extrusion', 'P4': 'Slitting', 'P5': 'Bag making'}
+        return [(p, names[p], list(self.M.process_to_machines[p])) for p in ['P1', 'P2', 'P3', 'P4', 'P5'] if p in self.M.process_to_machines]
+
 def best_per_kpi(kpi):
     ok = kpi[kpi['Schedule check'] == 'PASS'] if 'Schedule check' in kpi else kpi.iloc[0:0]
     out = {}
