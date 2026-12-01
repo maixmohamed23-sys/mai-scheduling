@@ -9,7 +9,12 @@ import charts as C
 import report as R
 
 HERE = Path(__file__).resolve().parent
-st.set_page_config(page_title='Mai Scheduling Simulator', page_icon=str(HERE / 'assets' / 'icon.png'), layout='wide')
+ICON, LOGO = E.find_file('icon.png', 'assets'), E.find_file('logo_wide.png', 'assets')
+st.set_page_config(page_title='Mai Scheduling Simulator', page_icon=str(ICON) if ICON.is_file() else '🏭', layout='wide')
+if not E.ORIGINAL_ZIP.is_file():
+    st.error('The original dataset file "Data for Flexible Packaging Scheduling.zip" is missing from the app files. '
+             'Upload it to the GitHub repository (top level or a folder named data), then reload this page.')
+    st.stop()
 st.markdown("""<style>
  .block-container {padding-top: 1.6rem;}
  div[data-testid="stMetric"] {background:#f3f6fb;border:1px solid #e3e9f3;border-radius:12px;padding:12px 16px;}
@@ -45,7 +50,8 @@ def set_dataset(zip_bytes, name):
 
 # ---------------- navigation ----------------
 with st.sidebar:
-    st.image(str(HERE / 'assets' / 'logo_wide.png'), width='stretch')
+    if LOGO.is_file(): st.image(str(LOGO), width='stretch')
+    else: st.markdown('### Mai Scheduling')
     page = st.radio('Page', ['Run a scenario', 'Data', 'About the method'], label_visibility='collapsed')
     color = '#e6f4ea;color:#0a6b2d' if sim.is_original else '#fff4e0;color:#8a5a00'
     st.markdown(f"<span class='mai-badge' style='background:{color}'>Dataset: {st.session_state.zip_name}</span>", unsafe_allow_html=True)

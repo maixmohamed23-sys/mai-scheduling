@@ -6,7 +6,14 @@ from pathlib import Path
 import numpy as np, pandas as pd
 
 HERE = Path(__file__).resolve().parent
-ORIGINAL_ZIP = HERE / 'data' / 'Data for Flexible Packaging Scheduling.zip'
+def find_file(name, folder=''):
+    """Find an app file whether it was uploaded inside its folder or at the top level (GitHub web uploads may flatten folders)."""
+    for p in ([HERE / folder / name] if folder else []) + [HERE / name]:
+        if p.is_file(): return p
+    hits = [p for p in HERE.rglob(name) if '.venv' not in p.parts]
+    return hits[0] if hits else HERE / folder / name
+
+ORIGINAL_ZIP = find_file('Data for Flexible Packaging Scheduling.zip', 'data')
 ORIGINAL_FRACTIONS = [round(0.20 + 0.05 * k, 2) for k in range(16)]   # the 944 original scenarios
 RULES = ['EDD', 'FIFO', 'SPT', 'Least Slack', 'Critical Ratio']
 CPSAT = 'Rolling CP-SAT (makespan tie-break)'
