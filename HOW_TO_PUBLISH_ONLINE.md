@@ -1,4 +1,4 @@
-# Put the app online with a permanent link (free)
+# Put RushPlan online with a permanent link (free)
 
 You need about 15 minutes. You will not write any code. You'll use two free websites:
 - **GitHub**, which stores the app files;
@@ -14,12 +14,12 @@ Go to https://github.com/signup and create an account. Verify your email.
 
 ## Step 3: Upload the app files
 1. On the new repository page, click **uploading an existing file**.
-2. Unzip `Mai_Scheduling_App.zip` on your computer. Open the `mai_streamlit` folder, select **everything inside it** (files and folders) and drag it into the GitHub page.
+2. Unzip `RushPlan_App.zip` on your computer. Open the `rushplan` folder, select **everything inside it** (files and folders) and drag it into the GitHub page.
 3. Wait until all files are listed, then click **Commit changes**.
 4. **Check that the folder `.streamlit` was uploaded.**
    - Some computers hide folders whose names start with a dot. If you don't see `.streamlit` in the list, click **Add file → Create new file**.
    - Name the file `.streamlit/config.toml`, paste the contents of `config.toml` (below), and click **Commit**.
-   - The app still works without it, just with default colours.
+   - The app still works without it.
 
 ## Step 4: Deploy on Streamlit Community Cloud
 1. Go to https://share.streamlit.io and click **Continue with GitHub**. Allow access.
@@ -39,14 +39,6 @@ Copy the address from your browser (`https://….streamlit.app`) and send it to 
 
 ## config.toml contents (only if you need them for Step 3.4)
 ```
-[theme]
-base = "light"
-primaryColor = "#1f6fd1"
-backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#f3f6fb"
-textColor = "#1f1f1f"
-font = "sans serif"
-
 [server]
 maxUploadSize = 20
 
@@ -56,3 +48,4 @@ gatherUsageStats = false
 [client]
 toolbarMode = "viewer"
 ```
+There is deliberately no `[theme]` section: the app follows the device's light or dark mode, and its blue colours are set inside the app.

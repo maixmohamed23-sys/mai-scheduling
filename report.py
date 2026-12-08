@@ -25,7 +25,7 @@ def build_pdf(res, detail_method):
     i, k = res['info'], res['kpi']
     scen = (f"original scenario {i['Original scenario']}" if i['Original scenario'] else
             'custom scenario (urgent deadline changed: stress test)' if i['Deadline changed'] else 'custom scenario')
-    lines = [(18, 'bold', 'Mai Scheduling Simulator: scenario report'),
+    lines = [(18, 'bold', 'RushPlan: scenario report'),
              (9, 'normal', f"Generated {datetime.datetime.now():%Y-%m-%d %H:%M} · dataset: {'custom (uploaded/edited)' if i['Custom dataset'] else 'original (Tarigan, 2025, Mendeley Data)'}"),
              (12, 'bold', f"Urgent order {i['Urgent order']} arrives on day {i['Arrival (min)'] / 1440:.2f} ({scen})"),
              (10, 'normal', f"At arrival: {i['Released_Jobs']} orders released, {i['Completed_Jobs']} completed, {i['Busy_Machines']} machines busy, {i['Later arrivals']} more orders arrive later."),
@@ -47,5 +47,5 @@ def build_pdf(res, detail_method):
         _text_page(pdf, lines, tab)
         for fig in [C.kpi_bars_static(k)] + ([C.gantt_static(res, detail_method), C.timeline_static(res, detail_method)] if detail_method else []):
             fig.set_size_inches(11.69, max(fig.get_size_inches()[1], 4)); pdf.savefig(fig); plt.close(fig)
-        d = pdf.infodict(); d['Title'] = 'Mai Scheduling Simulator report'; d['Author'] = 'Mai Scheduling Simulator'
+        d = pdf.infodict(); d['Title'] = 'RushPlan scenario report'; d['Author'] = 'RushPlan'
     return buf.getvalue()

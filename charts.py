@@ -8,25 +8,40 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.patches import Patch
 from engine import ALL_METHODS
+from i18n import t
 
 COLORS = dict(zip(ALL_METHODS, ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647']))
-URGENT, HISTORY, INK, GRID = '#1f1f1f', '#c2c2c2', '#333333', '#e7e7e7'
+URGENT, HISTORY, INK, GRID, SEP = '#1f1f1f', '#c2c2c2', '#333333', '#e7e7e7', 'white'
 FONT = dict(family='Inter, Segoe UI, Arial, sans-serif', size=13, color=INK)
 KPI3 = ['Total tardiness (min)', 'Urgent order tardiness (min)', 'Makespan (min)']
 
+def _theme(static=False):
+    """Interactive charts follow the app's light/dark theme; the PDF (static) charts are always light."""
+    global URGENT, INK, GRID, FONT, SEP
+    d = False
+    if not static:
+        from ui import dark
+        d = dark()
+    URGENT, INK, GRID = ('#f2f2f2', '#e8e8e8', '#34373d') if d else ('#1f1f1f', '#333333', '#e7e7e7')
+    FONT = dict(family='Inter, Segoe UI, Cairo, Arial, sans-serif', size=13, color=INK)
+    SEP = '#171614' if d else 'white'
+    return d
+
 def _layout(fig, height, title=None):
-    fig.update_layout(height=height, font=FONT, plot_bgcolor='white', paper_bgcolor='white', margin=dict(l=10, r=20, t=96 if title else 30, b=40),
+    d = _theme()
+    fig.update_layout(height=height, font=FONT, plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)', margin=dict(l=10, r=20, t=96 if title else 30, b=40),
                       title=dict(text=title, x=0, xanchor='left', y=1, yanchor='top', yref='container', pad=dict(t=14), font=dict(size=15)) if title else None,
-                      hoverlabel=dict(bgcolor='white', font_size=12),
+                      hoverlabel=dict(bgcolor='#24262b' if d else 'white', font_size=12, font_color=INK),
                       legend=dict(orientation='h', yanchor='bottom', y=1.0, yref='paper', x=0, font=dict(size=12)))
-    fig.update_xaxes(showgrid=True, gridcolor=GRID, zeroline=False, linecolor='#c2c2c2')
-    fig.update_yaxes(showgrid=False, linecolor='#c2c2c2')
+    fig.update_xaxes(showgrid=True, gridcolor=GRID, zeroline=False, linecolor='#777' if d else '#c2c2c2')
+    fig.update_yaxes(showgrid=False, linecolor='#777' if d else '#c2c2c2')
     return fig
 
 def kpi_bars(kpi, unit='days'):
+    _theme()
     from ui import conv, unit_label
     ok = kpi[kpi['Schedule check'] == 'PASS']
-    titles = [f'Total lateness ({unit_label(unit)})', f'Urgent-order lateness ({unit_label(unit)})', f'All orders finished ({unit_label(unit)})']
+    titles = [f"{t('Total lateness')} ({t(unit_label(unit))})", f"{t('Urgent-order lateness')} ({t(unit_label(unit))})", f"{t('All orders finished')} ({t(unit_label(unit))})"]
     fig = make_subplots(rows=1, cols=3, horizontal_spacing=0.06, shared_yaxes=True)
     for i, col in enumerate(KPI3, 1):
         v = conv(ok[col], unit)
@@ -37,37 +52,40 @@ def kpi_bars(kpi, unit='days'):
     fig.update_yaxes(autorange='reversed')
     fig = _layout(fig, 110 + 46 * len(ok))
     fig.update_layout(margin=dict(t=50))
-    for i, t in enumerate(titles, 1):
+    for i, tt in enumerate(titles, 1):
         dom = fig.layout[f'xaxis{"" if i == 1 else i}'].domain
-        fig.add_annotation(x=dom[0], y=1.0, xref='paper', yref='paper', yshift=14, text=f'<b>{t}</b>  <span style="color:#777">↓ better</span>',
+        fig.add_annotation(x=dom[0], y=1.0, xref='paper', yref='paper', yshift=14, text=f'<b>{tt}</b>  <span style="color:#888">↓ {t("better")}</span>',
                            showarrow=False, xanchor='left', font=dict(size=12.5))
     return fig
 
 def _gantt_traces(res, method, showlegend=True):
+    _theme()
     P = res['schedules'][method]; arr = res['arrival']; urgent = res['info']['Urgent order']; out = []
-    groups = [('Started before the urgent arrival (frozen)', P.Start < arr, HISTORY),
-              (f'Urgent order {urgent}', (P.Start >= arr) & (P.Job_ID == urgent), URGENT),
+    groups = [(t('Started before the urgent arrival (frozen)'), P.Start < arr, HISTORY),
+              (t('Urgent order {u}', u=urgent), (P.Start >= arr) & (P.Job_ID == urgent), URGENT),
               (method, (P.Start >= arr) & (P.Job_ID != urgent), COLORS[method])]
     for name, mask, col in groups:
         Q = P[mask]
         if Q.empty: continue
         out.append(go.Bar(y=Q.Machine, x=(Q.Finish - Q.Start) / 1440, base=Q.Start / 1440, orientation='h', name=name, legendgroup=name, showlegend=showlegend,
-                          marker=dict(color=col, line=dict(color='white', width=1)), width=0.72,
+                          marker=dict(color=col, line=dict(color=SEP, width=1)), width=0.72,
                           customdata=np.stack([Q.Job_ID, Q.Operation_Index, Q.Start / 1440, Q.Finish / 1440, (Q.Finish - Q.Start) / 60], axis=1),
                           hovertemplate='<b>%{customdata[0]}</b> · operation %{customdata[1]}<br>%{y}<br>'
                                         'day %{customdata[2]:.2f} → %{customdata[3]:.2f} (%{customdata[4]:.1f} h)<extra></extra>'))
     return out
 
 def gantt(res, method):
+    _theme()
     arr = res['arrival']; machines = res['machines']
     fig = go.Figure(_gantt_traces(res, method))
     fig.add_vline(x=arr / 1440, line=dict(color=URGENT, dash='dash', width=1.3))
-    fig.add_trace(go.Scatter(x=[None], y=[None], mode='lines', name='Urgent order arrives', line=dict(color=URGENT, dash='dash', width=1.3)))
+    fig.add_trace(go.Scatter(x=[None], y=[None], mode='lines', name=t('Urgent order arrives'), line=dict(color=URGENT, dash='dash', width=1.3)))
     fig.update_yaxes(categoryorder='array', categoryarray=machines[::-1])
-    fig.update_xaxes(title='Days from the start of the order book')
-    return _layout(fig, 520, f'Machine activity: {method}')
+    fig.update_xaxes(title=t('Days from the start of the order book'))
+    return _layout(fig, 520, t('Machine activity: {m}', m=method))
 
 def compare_gantt(res, m1, m2):
+    _theme()
     machines = res['machines']; arr = res['arrival']
     fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.09, subplot_titles=[m1, m2])
     seen = set()
@@ -78,13 +96,14 @@ def compare_gantt(res, m1, m2):
             fig.add_trace(tr, row=row, col=1)
         fig.add_vline(x=arr / 1440, line=dict(color=URGENT, dash='dash', width=1.2), row=row, col=1)
         fig.update_yaxes(categoryorder='array', categoryarray=machines[::-1], row=row, col=1)
-    fig.update_xaxes(title='Days from the start of the order book', row=2, col=1)
-    fig = _layout(fig, 860, f'Side by side: {m1} vs {m2}')
+    fig.update_xaxes(title=t('Days from the start of the order book'), row=2, col=1)
+    fig = _layout(fig, 860, t('Side by side: {a} vs {b}', a=m1, b=m2))
     for a in fig.layout.annotations: a.update(x=0, xanchor='left', font=dict(size=13, color=INK))
     fig.update_layout(legend=dict(y=1.05), margin=dict(t=fig.layout.margin.t + 30 if fig.layout.margin.t else 110))
     return fig
 
 def replay(res, method, step_days=1.0):
+    _theme()
     """Animated schedule: bars grow day by day; dashed line = urgent arrival, solid line = 'now'."""
     P = res['schedules'][method].copy(); arr = res['arrival'] / 1440; urgent = res['info']['Urgent order']; machines = res['machines']
     P['s'], P['f'] = P.Start / 1440, P.Finish / 1440
@@ -92,33 +111,34 @@ def replay(res, method, step_days=1.0):
     cols = {'h': HISTORY, 'u': URGENT, 'm': COLORS[method]}
     def kind(r): return 'h' if r.Start < res['arrival'] else ('u' if r.Job_ID == urgent else 'm')
     P['k'] = [kind(r) for r in P.itertuples()]
-    names = {'h': 'Started before the urgent arrival', 'u': f'Urgent order {urgent}', 'm': method}
-    def traces(t):
+    names = {'h': t('Started before the urgent arrival (frozen)'), 'u': t('Urgent order {u}', u=urgent), 'm': method}
+    def traces(tm):
         out = []
         for k in ['h', 'u', 'm']:
-            Q = P[(P.k == k) & (P.s < t)]
-            w = (np.minimum(Q.f, t) - Q.s).clip(lower=0)
-            out.append(go.Bar(y=Q.Machine, x=w, base=Q.s, orientation='h', name=names[k], marker=dict(color=cols[k], line=dict(color='white', width=1)),
+            Q = P[(P.k == k) & (P.s < tm)]
+            w = (np.minimum(Q.f, tm) - Q.s).clip(lower=0)
+            out.append(go.Bar(y=Q.Machine, x=w, base=Q.s, orientation='h', name=names[k], marker=dict(color=cols[k], line=dict(color=SEP, width=1)),
                               width=0.72, customdata=Q.Job_ID, hovertemplate='<b>%{customdata}</b> · %{y}<extra></extra>'))
         return out
-    def now_line(t):
+    def now_line(tm):
         return [dict(type='line', x0=arr, x1=arr, y0=0, y1=1, yref='paper', line=dict(color=URGENT, dash='dash', width=1.2)),
-                dict(type='line', x0=t, x1=t, y0=0, y1=1, yref='paper', line=dict(color='#1f6fd1', width=2))]
-    frames = [go.Frame(data=traces(t), name=f'{t:.0f}', layout=dict(shapes=now_line(t))) for t in times]
+                dict(type='line', x0=tm, x1=tm, y0=0, y1=1, yref='paper', line=dict(color='#1f6fd1', width=2))]
+    frames = [go.Frame(data=traces(tm), name=f'{tm:.0f}', layout=dict(shapes=now_line(tm))) for tm in times]
     fig = go.Figure(data=traces(times[0]), frames=frames)
     fig.update_layout(shapes=now_line(times[0]),
                       updatemenus=[dict(type='buttons', showactive=False, x=0, y=-0.16, xanchor='left', yanchor='top', direction='left',
-                                        buttons=[dict(label='▶ Play', method='animate', args=[None, dict(frame=dict(duration=350, redraw=True), fromcurrent=True, transition=dict(duration=0))]),
-                                                 dict(label='❚❚ Pause', method='animate', args=[[None], dict(frame=dict(duration=0, redraw=False), mode='immediate')])])],
-                      sliders=[dict(active=0, x=0.16, y=-0.12, len=0.84, currentvalue=dict(prefix='Day ', font=dict(size=13)),
-                                    steps=[dict(label=f'{t:.0f}', method='animate', args=[[f'{t:.0f}'], dict(mode='immediate', frame=dict(duration=0, redraw=True))]) for t in times])])
-    fig.update_xaxes(range=[0, end + 0.5], title='Days from the start of the order book')
+                                        buttons=[dict(label='▶ ' + t('Play'), method='animate', args=[None, dict(frame=dict(duration=350, redraw=True), fromcurrent=True, transition=dict(duration=0))]),
+                                                 dict(label='❚❚ ' + t('Pause'), method='animate', args=[[None], dict(frame=dict(duration=0, redraw=False), mode='immediate')])])],
+                      sliders=[dict(active=0, x=0.16, y=-0.12, len=0.84, currentvalue=dict(prefix=t('Day') + ' ', font=dict(size=13)),
+                                    steps=[dict(label=f'{tm:.0f}', method='animate', args=[[f'{tm:.0f}'], dict(mode='immediate', frame=dict(duration=0, redraw=True))]) for tm in times])])
+    fig.update_xaxes(range=[0, end + 0.5], title=t('Days from the start of the order book'))
     fig.update_yaxes(categoryorder='array', categoryarray=machines[::-1])
-    fig = _layout(fig, 600, f'Replay: {method}. Press ▶ Play to watch the factory day by day')
+    fig = _layout(fig, 600, t('Replay: {m}. Press ▶ Play to watch the factory day by day', m=method))
     fig.update_layout(margin=dict(b=120))
     return fig
 
 def arrival_curve(sw, unit, current=None):
+    _theme()
     from ui import conv, unit_label
     ok = sw[sw['Schedule check'] == 'PASS']
     fig = make_subplots(rows=1, cols=2, horizontal_spacing=0.08)
@@ -126,52 +146,54 @@ def arrival_curve(sw, unit, current=None):
         q = ok[ok.Method == m].sort_values('Arrival point')
         for c, col in ((1, 'Total tardiness (min)'), (2, 'Urgent order tardiness (min)')):
             fig.add_trace(go.Scatter(x=q['Arrival point'], y=conv(q[col], unit), mode='lines+markers', name=m, legendgroup=m, showlegend=(c == 1),
-                                     line=dict(color=COLORS[m], width=2.5), marker=dict(size=7, line=dict(color='white', width=1)),
+                                     line=dict(color=COLORS[m], width=2.5), marker=dict(size=7, line=dict(color=SEP, width=1)),
                                      customdata=q['Arrival day'], hovertemplate=f'<b>{m}</b><br>arrival point %{{x:.2f}} (day %{{customdata:.1f}})<br>%{{y:,.2f}} {unit_label(unit)}<extra></extra>'),
                           row=1, col=c)
     if current is not None:
         for c in (1, 2): fig.add_vline(x=current, line=dict(color='#999', dash='dot', width=1), row=1, col=c)
-    fig.update_xaxes(title='Arrival point (0.20 = early … 0.95 = just before its due date)')
-    fig.update_yaxes(title=unit_label(unit), rangemode='tozero')
+    fig.update_xaxes(title=t('Arrival point (0.20 = early … 0.95 = just before its due date)'))
+    fig.update_yaxes(title=t(unit_label(unit)), rangemode='tozero')
     fig = _layout(fig, 470, None)
     fig.update_layout(margin=dict(t=70))
-    for i, t in enumerate([f'Total lateness ({unit_label(unit)})', f'Urgent-order lateness ({unit_label(unit)})'], 1):
+    for i, tt in enumerate([f"{t('Total lateness')} ({t(unit_label(unit))})", f"{t('Urgent-order lateness')} ({t(unit_label(unit))})"], 1):
         dom = fig.layout[f'xaxis{"" if i == 1 else i}'].domain
-        fig.add_annotation(x=dom[0], y=1.0, xref='paper', yref='paper', yshift=40, text=f'<b>{t}</b>  <span style="color:#777">↓ better</span>', showarrow=False, xanchor='left')
+        fig.add_annotation(x=dom[0], y=1.0, xref='paper', yref='paper', yshift=40, text=f'<b>{tt}</b>  <span style="color:#888">↓ {t("better")}</span>', showarrow=False, xanchor='left')
     return fig
 
 def timeline(res, method):
+    _theme()
     P = res['schedules'][method]; urgent = res['info']['Urgent order']; rel, due = res['release'], res['due']
     comp = P.groupby('Job_ID').Finish.max()
     jobs = sorted(comp.index, key=lambda k: (rel[k], int(''.join(ch for ch in k if ch.isdigit()) or 0)))
-    labels = [k + (' (urgent)' if k == urgent else '') for k in jobs]
+    labels = [k + (' (' + t('urgent') + ')' if k == urgent else '') for k in jobs]
     fig = go.Figure()
     for k, lab in zip(jobs, labels):
         col = URGENT if k == urgent else COLORS[method]
         fig.add_trace(go.Scatter(x=[rel[k] / 1440, comp[k] / 1440], y=[lab, lab], mode='lines', line=dict(color=col, width=3),
                                  hoverinfo='skip', showlegend=False))
     late = np.array([comp[k] > due[k] + 1e-6 for k in jobs])
-    for flag, sym, name in [(False, 'circle', 'Finished on time'), (True, 'x', 'Finished late')]:
+    for flag, sym, name in [(False, 'circle', t('Finished on time')), (True, 'x', t('Finished late'))]:
         idx = [i for i in range(len(jobs)) if late[i] == flag]
         if not idx: continue
         fig.add_trace(go.Scatter(x=[comp[jobs[i]] / 1440 for i in idx], y=[labels[i] for i in idx], mode='markers', name=name,
-                                 marker=dict(symbol=sym, size=11 if flag else 8, color=[URGENT if jobs[i] == urgent else COLORS[method] for i in idx], line=dict(color='white', width=1)),
+                                 marker=dict(symbol=sym, size=11 if flag else 8, color=[URGENT if jobs[i] == urgent else COLORS[method] for i in idx], line=dict(color=SEP, width=1)),
                                  customdata=[[rel[jobs[i]] / 1440, comp[jobs[i]] / 1440, due[jobs[i]] / 1440, max(0, comp[jobs[i]] - due[jobs[i]]) / 60, res['priority'][jobs[i]]] for i in idx],
                                  hovertemplate='<b>%{y}</b> (priority %{customdata[4]})<br>arrives day %{customdata[0]:.2f}<br>'
                                                'finishes day %{customdata[1]:.2f}<br>due day %{customdata[2]:.2f}<br>late by %{customdata[3]:.1f} h<extra></extra>'))
-    fig.add_trace(go.Scatter(x=[due[k] / 1440 for k in jobs], y=labels, mode='markers', name='Due date',
+    fig.add_trace(go.Scatter(x=[due[k] / 1440 for k in jobs], y=labels, mode='markers', name=t('Due date'),
                              marker=dict(symbol='line-ns-open', size=12, color='#555555', line=dict(width=2)), hoverinfo='skip'))
     fig.add_vline(x=res['arrival'] / 1440, line=dict(color=URGENT, dash='dash', width=1.3))
-    fig.add_trace(go.Scatter(x=[None], y=[None], mode='lines', name='Urgent order arrives', line=dict(color=URGENT, dash='dash', width=1.3)))
+    fig.add_trace(go.Scatter(x=[None], y=[None], mode='lines', name=t('Urgent order arrives'), line=dict(color=URGENT, dash='dash', width=1.3)))
     fig.update_yaxes(categoryorder='array', categoryarray=labels[::-1], tickfont=dict(size=10))
-    fig.update_xaxes(title='Days from simulation start')
-    return _layout(fig, max(420, 15 * len(jobs) + 120), f'Order timeline — {method}: arrival → completion, with due dates')
+    fig.update_xaxes(title=t('Days from the start of the order book'))
+    return _layout(fig, max(420, 15 * len(jobs) + 120), t('Order timeline: {m}. Arrival → completion, with due dates', m=method))
 
 # ---------------- static versions for the PDF report ----------------
 def _style(ax):
     ax.spines[['top', 'right']].set_visible(False); ax.grid(axis='x', color=GRID); ax.set_axisbelow(True)
 
 def kpi_bars_static(kpi):
+    _theme(static=True)
     ok = kpi[kpi['Schedule check'] == 'PASS']
     fig, axes = plt.subplots(1, 3, figsize=(11, 0.5 * len(ok) + 1.6))
     for ax, col in zip(axes, KPI3):
@@ -183,6 +205,7 @@ def kpi_bars_static(kpi):
     fig.tight_layout(); return fig
 
 def gantt_static(res, method):
+    _theme(static=True)
     P = res['schedules'][method]; arr = res['arrival']; urgent = res['info']['Urgent order']; machines = res['machines']
     fig, ax = plt.subplots(figsize=(11, 5))
     for i, m in enumerate(machines):
@@ -196,6 +219,7 @@ def gantt_static(res, method):
     ax.set_title(f'Machine activity: {method}', loc='left', fontsize=10, pad=20); fig.tight_layout(); return fig
 
 def timeline_static(res, method):
+    _theme(static=True)
     P = res['schedules'][method]; urgent = res['info']['Urgent order']; rel, due = res['release'], res['due']
     comp = P.groupby('Job_ID').Finish.max(); jobs = sorted(comp.index, key=lambda k: (rel[k], k))
     fig, ax = plt.subplots(figsize=(11, 0.16 * len(jobs) + 1.6))
