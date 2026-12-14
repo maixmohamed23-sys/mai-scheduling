@@ -101,190 +101,106 @@ def product_types(sim):
     return sorted(int(p) for p in sim.M.product_map)
 
 
-# =====================================================================================================
-# Editing other dataset files (machines, products) and what-if changes
-# =====================================================================================================
-MACHINE_FILE, PRODUCT_FILE = '1-Machine.xlsx', '5-Product Type.xlsx'
-STAGE_WORD = {'P1': 'Printing', 'P2': 'Drylaminasi', 'P3': 'Extrusion', 'P4': 'Sliting', 'P5': 'Bag Making'}
-STAGE_KEY = {'P1': 'printing', 'P2': 'drylaminasi', 'P3': 'extrusion', 'P4': 'sliting', 'P5': 'bag making'}
-
-def _sheet_bytes(title, head, rows, widths=None):
-    wb = openpyxl.Workbook(); ws = wb.active; ws.title = 'Sheet1'
-    ws['A1'] = title; ws['A1'].font = Font(bold=True); ws.append(head)
-    for r in rows: ws.append(list(r))
-    bio = io.BytesIO(); wb.save(bio); return bio.getvalue()
-
-def _replace(base_zip, files):
-    """Copy of the dataset ZIP with the given files (matched by file name ending) replaced."""
-    src = zipfile.ZipFile(io.BytesIO(base_zip)); out = io.BytesIO()
-    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
-        for n in src.namelist():
-            new = next((b for end, b in files.items() if n.endswith(end)), None)
-            z.writestr(n, new if new is not None else src.read(n))
-    return out.getvalue()
-
-def read_sheet(base_zip, end):
-    src = zipfile.ZipFile(io.BytesIO(base_zip))
-    name = next(n for n in src.namelist() if n.endswith(end))
-    return pd.read_excel(io.BytesIO(src.read(name)), header=1)
-
-def machines_table(base_zip):
-    m = read_sheet(base_zip, MACHINE_FILE)
-    m.columns = ['No', 'Machine Name', 'Code', 'Color', 'MinSpeed', 'Ratio Speed', 'SetupTime']
-    m['Stage'] = [next((p for p, k in STAGE_KEY.items() if k in str(n).lower()), '') for n in m['Machine Name']]
-    return m[['Code', 'Machine Name', 'Stage', 'Color', 'MinSpeed', 'Ratio Speed', 'SetupTime']]
-
-def check_machines(m):
-    errs = []
-    m = m.dropna(how='all').copy()
-    if m['Code'].isna().any() or m['Code'].astype(str).str.strip().eq('').any(): errs.append('Every machine needs a code (for example M16).')
-    if m['Code'].astype(str).duplicated().any(): errs.append('Machine codes must be unique.')
-    if (~m['Stage'].isin(list(STAGE_KEY))).any(): errs.append('Every machine needs a stage (P1 to P5).')
-    for c in ['MinSpeed', 'Ratio Speed', 'SetupTime']:
-        v = pd.to_numeric(m[c], errors='coerce')
-        if v.isna().any() or (v < 0).any() or (c != 'SetupTime' and (v <= 0).any()): errs.append(f'"{c}" must be a number above 0.')
-    p1 = m[m['Stage'] == 'P1']
-    if len(p1) and pd.to_numeric(p1['Color'], errors='coerce').isna().any(): errs.append('Printing machines (P1) need the maximum number of colours.')
-    for p in STAGE_KEY:
-        if not (m['Stage'] == p).any(): errs.append(f'Stage {p} ({STAGE_WORD[p]}) needs at least one machine.')
-    return m, errs
-
-def machines_to_zip(base_zip, m):
-    rows = []
-    for i, r in enumerate(m.itertuples(index=False), 1):
-        name = str(r[1]) if STAGE_KEY[r[2]] in str(r[1]).lower() else f'{STAGE_WORD[r[2]]} {r[1]}'
-        col = None if r[2] != 'P1' or pd.isna(r[3]) else int(r[3])
-        rows.append([i, name, str(r[0]), col, float(r[4]), float(r[5]), float(r[6])])
-    b = _sheet_bytes('List of Machine', ['No', 'Machine Name', 'Code', 'Color', 'MinSpeed', 'Ratio Speed', 'SetupTime'], rows)
-    return _replace(base_zip, {MACHINE_FILE: b, '4-Width.xlsx': b})
-
-def add_machine(base_zip, stage):
-    """What-if: one extra machine at a stage, a copy of the fastest machine of that stage."""
-    m = machines_table(base_zip)
-    st_m = m[m['Stage'] == stage].copy(); st_m['_t'] = st_m['Ratio Speed'] / st_m['MinSpeed']
-    best = st_m.sort_values('_t').iloc[0]
-    code = f"M{max(int(str(c)[1:]) for c in m['Code'] if str(c)[1:].isdigit()) + 1}"
-    new = best.drop('_t').copy(); new['Code'] = code; new['Machine Name'] = f"{best['Machine Name']} (extra)"
-    return machines_to_zip(base_zip, pd.concat([m, new.to_frame().T], ignore_index=True)), code, best['Code']
-
-def products_table(base_zip):
-    p = read_sheet(base_zip, PRODUCT_FILE); p.columns = ['No', 'Lebar Bahan', 'Jumlah Warna', 'Routing']; return p
-
-def products_to_zip(base_zip, p):
-    rows = [[int(r[0]), int(r[1]), int(r[2]), int(r[3])] for r in p.dropna(how='all').itertuples(index=False)]
-    return _replace(base_zip, {PRODUCT_FILE: _sheet_bytes('Product Type', ['No', 'Lebar Bahan', 'Jumlah Warna', 'Routing'], rows)})
-
-def split_order(base_zip, orders, job_no, parts=2):
-    """What-if: split one order into equal lots with the same dates. Returns (zip, {new_job_id: original_job_id})."""
-    d = orders.copy(); row = d[d['No'] == job_no].iloc[0]; nxt = int(d['No'].max()) + 1
-    d.loc[d['No'] == job_no, 'Running Meter'] = row['Running Meter'] / parts
-    extra, mapping = [], {}
-    for k in range(parts - 1):
-        r = row.copy(); r['No'] = nxt + k; r['Running Meter'] = row['Running Meter'] / parts; extra.append(r)
-        mapping[f'J{nxt + k}'] = f'J{job_no}'
-    d = pd.concat([d, pd.DataFrame(extra)], ignore_index=True)
-    return dataset_with_orders(base_zip, d), mapping
-
-def add_order(base_zip, orders, product, metres, priority, indate, deadline):
-    d = orders.copy(); no = int(d['No'].max()) + 1
-    d = pd.concat([d, pd.DataFrame([{'No': no, 'Prioritas': int(priority), 'Tipe Produk': int(product), 'Running Meter': float(metres),
-                                      'InDate': pd.Timestamp(indate), 'Deadline': pd.Timestamp(deadline)}])], ignore_index=True)
-    return dataset_with_orders(base_zip, d), f'J{no}'
-
-# =====================================================================================================
-# Smart import: any column names (incl. SAP exports), CSV or Excel, flexible dates and priorities
-# =====================================================================================================
-SYNONYMS = {
-    'No': ['no', 'order', 'order no', 'order number', 'order id', 'production order', 'sales order', 'id', 'nomor', 'po', 'job'],
-    'Prioritas': ['prioritas', 'priority', 'prio', 'urgency', 'order priority'],
-    'Tipe Produk': ['tipe produk', 'product type', 'product', 'material', 'material number', 'type', 'produk', 'item', 'sku'],
-    'Running Meter': ['running meter', 'running metres', 'quantity', 'qty', 'order quantity', 'order quantity (gmein)', 'total order quantity',
-                      'target quantity', 'meters', 'metres', 'amount', 'jumlah', 'volume'],
-    'InDate': ['indate', 'order date', 'created on', 'start date', 'basic start date', 'release date', 'received', 'arrival', 'tanggal masuk', 'date in'],
-    'Deadline': ['deadline', 'due date', 'due', 'basic finish date', 'finish date', 'delivery date', 'requested date', 'requested delivery date',
-                 'scheduled finish', 'end date'],
+FACTORY_SHEETS = {
+    'Machines': ('1-Machine', ['No', 'Machine Name', 'Code', 'Color', 'MinSpeed', 'Ratio Speed', 'SetupTime']),
+    'Routes': ('3-Routing', ['No', 'Routing']),
+    'Products': ('5-Product Type', ['No', 'Lebar Bahan', 'Jumlah Warna', 'Routing']),
+    'Orders': ('6-Data Order', COLS),
 }
-SAP_HEADERS = {'No': 'Order', 'Tipe Produk': 'Material', 'Running Meter': 'Order quantity (GMEIN)', 'InDate': 'Basic start date',
-               'Deadline': 'Basic finish date', 'Prioritas': 'Priority'}
 
-def _norm(s):
-    return ' '.join(str(s).lower().replace('_', ' ').replace('-', ' ').split())
 
-def read_any(data, filename):
-    """Read CSV or Excel; find the header row automatically (first of the first 5 rows with mostly text)."""
-    name = filename.lower()
-    if name.endswith('.csv'):
-        txt = data.decode('utf-8-sig', errors='replace')
-        sep = max([',', ';', '\t'], key=txt[:2000].count)
-        raw = pd.read_csv(io.StringIO(txt), sep=sep, header=None, dtype=str)
-    else:
-        raw = pd.read_excel(io.BytesIO(data), header=None)
-    best, score = 0, -1
-    for i in range(min(5, len(raw))):
-        vals = [v for v in raw.iloc[i].tolist() if pd.notna(v) and str(v).strip()]
-        s = sum(1 for v in vals if not str(v).replace('.', '').replace('-', '').isdigit()) + sum(_guess_field(v) is not None for v in vals) * 2
-        if s > score: best, score = i, s
-    df = raw.iloc[best + 1:].copy(); df.columns = [str(c).strip() for c in raw.iloc[best]]
-    df = df.loc[:, [c for c in df.columns if c and c != 'nan']]
-    return df.dropna(how='all').reset_index(drop=True)
+def factory_template(base):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(base)) as archive, pd.ExcelWriter(buffer, engine='openpyxl') as writer:
+        for sheet, (prefix, cols) in FACTORY_SHEETS.items():
+            name = next(n for n in archive.namelist() if n.rsplit('/', 1)[-1].startswith(prefix))
+            frame = pd.read_excel(io.BytesIO(archive.read(name)), header=1)[cols]
+            if sheet == 'Machines':
+                from factory_schema import legacy_stage
+                frame['Stage'] = frame['Machine Name'].map(legacy_stage)
+            frame.to_excel(writer, sheet_name=sheet, index=False)
+    return buffer.getvalue()
 
-def _guess_field(col):
-    n = _norm(col)
-    for f, syn in SYNONYMS.items():
-        if n in syn: return f
-    for f, syn in SYNONYMS.items():
-        if any(len(s) > 3 and s in n for s in syn): return f
-    return None
 
-def guess_mapping(columns):
-    out = {}
-    for c in columns:
-        f = _guess_field(c)
-        if f and f not in out: out[f] = c
-    return out
+def import_factory(content):
+    path = io.BytesIO(content)
+    with zipfile.ZipFile(path) as workbook:
+        if sum(item.file_size for item in workbook.infolist()) > 100_000_000:
+            raise ValueError('Workbook expands beyond the supported size.')
+    path.seek(0)
+    frames = pd.read_excel(path, sheet_name=None)
+    for name, (_, cols) in FACTORY_SHEETS.items():
+        frame = frames.get(name)
+        required = cols + (['Stage'] if name == 'Machines' else [])
+        if frame is None or frame.empty or not set(required) <= set(frame.columns):
+            raise ValueError(f'{name}: provide rows and columns {", ".join(required)}.')
+        if frame['No'].duplicated().any():
+            raise ValueError(f'{name}: duplicate values in No.')
+        if name != 'Orders':
+            for col in required:
+                invalid = frame[col].isna()
+                if col == 'Color':
+                    continue
+                if invalid.any():
+                    raise ValueError(f'{name}, row {invalid.idxmax()+2}: {col} is required.')
+    m = frames['Machines']
+    if m['Code'].astype(str).duplicated().any():
+        raise ValueError('Machines: machine codes must be unique.')
+    for col in ('MinSpeed', 'Ratio Speed', 'SetupTime'):
+        values = pd.to_numeric(m[col], errors='coerce')
+        invalid = values.isna() | (values < 0 if col == 'SetupTime' else values <= 0)
+        if invalid.any():
+            raise ValueError(f'Machines, row {invalid.idxmax()+2}: invalid {col}.')
+    routes = frames['Routes']
+    products = frames['Products']
+    for name, frame, cols in [('Routes', routes, ['No']), ('Products', products, ['No', 'Routing', 'Lebar Bahan', 'Jumlah Warna'])]:
+        for col in cols:
+            numeric = pd.to_numeric(frame[col], errors='coerce')
+            invalid = numeric.isna() | (numeric % 1 != 0)
+            if invalid.any():
+                raise ValueError(f'{name}, row {invalid.idxmax()+2}: {col} must be an integer.')
+            frame[col] = numeric.astype(int)
+    used_stages = set(m['Stage'].astype(str).str.strip())
+    m['Stage'] = m['Stage'].astype(str).str.strip()
+    if 'P2' in used_stages:
+        used_stages.add('P2b')
+    for idx, route in routes['Routing'].items():
+        unknown = set(str(route).split('-')) - used_stages
+        if unknown:
+            raise ValueError(f'Routes, row {idx+2}: no machines for {", ".join(sorted(unknown))}.')
+    missing = ~products['Routing'].isin(routes['No'])
+    if missing.any():
+        raise ValueError(f'Products, row {missing.idxmax()+2}: unknown routing.')
+    orders, errors = check_orders(frames['Orders'][COLS], products['No'])
+    if errors:
+        raise ValueError('Orders: ' + ' '.join(errors))
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+        for name, (prefix, _) in FACTORY_SHEETS.items():
+            if name == 'Orders':
+                content = orders_to_excel(orders)
+            else:
+                book = io.BytesIO()
+                frames[name].to_excel(book, index=False, startrow=1)
+                content = book.getvalue()
+            archive.writestr(prefix + '.xlsx', content)
+    return buffer.getvalue()
 
-def _dates(s):
-    if pd.api.types.is_datetime64_any_dtype(s): return s
-    txt = s.astype(str)
-    euro = txt.str.contains(r'^\d{1,2}[./]\d{1,2}[./]\d{2,4}', regex=True).mean() > 0.5
-    a = pd.to_datetime(s, errors='coerce', dayfirst=euro, format='mixed')
-    b = pd.to_datetime(s, errors='coerce', dayfirst=not euro, format='mixed')
-    return a if a.notna().sum() >= b.notna().sum() else b
 
-def _priority(s):
-    words = {'very high': 1, 'urgent': 1, 'high': 2, 'medium': 3, 'normal': 3, 'low': 4, 'very low': 5}
-    num = pd.to_numeric(s, errors='coerce')
-    txt = s.astype(str).str.lower().str.strip().map(words)
-    out = num.fillna(txt)
-    if num.notna().any() and num.max() > 5:          # e.g. SAP priorities 1-9: rescale to 1-5
-        out = (1 + (num - num.min()) / max(num.max() - num.min(), 1) * 4).round()
-    return out.fillna(3).clip(1, 5).astype(int)
-
-def apply_mapping(df, mapping, product_map=None, default_priority=3):
-    """Build the six standard columns. Returns (orders, notes). Non-numeric order numbers are renumbered 1..n;
-    product values are translated with product_map {value: product type number} when given."""
-    notes = []
-    o = pd.DataFrame(index=df.index)
-    raw_no = df[mapping['No']] if mapping.get('No') else pd.Series(range(1, len(df) + 1), index=df.index)
-    num = pd.to_numeric(raw_no, errors='coerce')
-    if num.isna().any() or num.duplicated().any() or (num < 1).any():
-        o['No'] = range(1, len(df) + 1); notes.append('Order numbers were not simple unique numbers, so they were renumbered 1, 2, 3, ... (original IDs kept in the preview).')
-    else:
-        o['No'] = num.astype(int)
-    o['Prioritas'] = _priority(df[mapping['Prioritas']]) if mapping.get('Prioritas') else default_priority
-    if not mapping.get('Prioritas'): notes.append('No priority column: every order gets priority 3 (normal).')
-    prod = df[mapping['Tipe Produk']]
-    o['Tipe Produk'] = prod.map(lambda v: product_map.get(str(v).strip())) if product_map else pd.to_numeric(prod, errors='coerce')
-    q = df[mapping['Running Meter']]
-    o['Running Meter'] = pd.to_numeric(q.astype(str).str.replace(',', '').str.replace(' ', ''), errors='coerce') if q.dtype == object else pd.to_numeric(q, errors='coerce')
-    o['InDate'] = _dates(df[mapping['InDate']]); o['Deadline'] = _dates(df[mapping['Deadline']])
-    o['Original ID'] = raw_no.astype(str).values
-    return o, notes
-
-def sap_sample(sim):
-    """The current orders written like an SAP production-order export (COOIS-style headers), for demonstrations."""
-    o = current_orders(sim)
-    d = pd.DataFrame({'Order': [f'1000{n:03d}' for n in o['No']], 'Material': [f'FILM-{p:02d}' for p in o['Tipe Produk']],
-                      'Order quantity (GMEIN)': o['Running Meter'], 'Unit': 'M', 'Basic start date': o['InDate'].dt.strftime('%d.%m.%Y'),
-                      'Basic finish date': o['Deadline'].dt.strftime('%d.%m.%Y'), 'Priority': o['Prioritas']})
-    bio = io.BytesIO(); d.to_excel(bio, index=False); return bio.getvalue()
+def schedules_to_excel(result):
+    buffer = io.BytesIO()
+    with pd.ExcelWriter(buffer, engine='openpyxl') as writer:
+        pd.concat(result['schedules'].values(), ignore_index=True).to_excel(writer, sheet_name='Schedule', index=False)
+        result['kpi'].to_excel(writer, sheet_name='KPIs', index=False)
+        pd.DataFrame(result['info'].items(), columns=['Field', 'Value']).to_excel(writer, sheet_name='Scenario', index=False)
+    # Spreadsheet strings from factory uploads must remain literal text.
+    buffer.seek(0)
+    workbook = openpyxl.load_workbook(buffer)
+    for sheet in workbook:
+        for row in sheet:
+            for cell in row:
+                if cell.data_type == 'f':
+                    cell.data_type = 's'
+    output = io.BytesIO()
+    workbook.save(output)
+    return output.getvalue()

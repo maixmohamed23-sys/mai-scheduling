@@ -7,7 +7,7 @@ import os as _os
 from pathlib import Path as _Path
 _HERE = _Path(__file__).resolve().parent
 ZIP_NAME = _os.environ.get('MAI_DATA_ZIP', str(_HERE / 'Data for Flexible Packaging Scheduling.zip'))
-_os.chdir(_os.environ.get('MAI_WORKDIR', str(_HERE)))  # cell 3 extracts the data next to the app
+_WORK = _Path(_os.environ.get("MAI_WORKDIR", str(_HERE)))
 
 # ====================================================================================================
 # Verbatim from notebook cell 3: data loading
@@ -22,11 +22,20 @@ import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 
-extract_dir = Path("mai_final_scheduling_data")
+extract_dir = _WORK / "mai_final_scheduling_data"
 extract_dir.mkdir(exist_ok=True)
 
 with zipfile.ZipFile(ZIP_NAME, "r") as z:
-    z.extractall(extract_dir)
+    if sum(entry.file_size for entry in z.infolist()) > 100_000_000:
+        raise ValueError("Dataset expands beyond the supported size.")
+    names = set()
+    for entry in z.infolist():
+        file = Path(entry.filename).name
+        if file.lower().endswith(".xlsx"):
+            if file in names:
+                raise ValueError(f"Duplicate workbook: {file}")
+            names.add(file)
+            (extract_dir / file).write_bytes(z.read(entry))
 
 xlsx_files = list(extract_dir.rglob("*.xlsx"))
 
@@ -162,10 +171,11 @@ def infer_process(machine_name):
 
 process_to_machines = defaultdict(list)
 
-for machine_code, info in machine_map.items():
-    process_to_machines[infer_process(info["Machine_Name"])].append(machine_code)
+for row in machines.itertuples():
+    stage = str(row.Stage).strip() if hasattr(row, "Stage") else infer_process(row.Machine_Name)
+    process_to_machines[stage].append(str(row.Machine_Code))
 
-process_to_machines["P2b"] = list(process_to_machines["P2"])
+process_to_machines.setdefault("P2b", list(process_to_machines.get("P2", [])))
 
 order_records = orders.to_dict("records")
 
@@ -604,7 +614,6 @@ def run_simulation(
 # Changes: every solve is logged (status, wall time, objective, bound), and a solve
 # that returns no schedule raises PlanFailure, which is recorded instead of stopping the study.
 import math, csv, io, time, hashlib, json
-from ortools.sat.python import cp_model
 
 SCALE = 1000
 TIME_LIMIT_S = 12
@@ -617,6 +626,7 @@ class PlanFailure(Exception):
     pass
 
 def plan_visible_logged(prefix, visible, arrival, urgent_job_id, use_tie_break):
+    from ortools.sat.python import cp_model
     model = cp_model.CpModel()
     horizon = tick(arrival) + sum(max(tick(processing_minutes(job,k)+machine_map[k]['Setup_Time']) for k in eligible_machines(job,proc)) for job in visible for proc in route_for(job)) + max([0]+[tick(r.Finish_Time)-tick(arrival) for r in prefix.itertuples()]) + 1
     machine_intervals = {machine: [] for machine in machine_map}
@@ -763,7 +773,7 @@ def verify_commitments(plan, commitments):
         for r in c.itertuples():
             f = final.loc[(r.Job_ID, r.Operation_Index)]
             assert f.Machine == r.Machine and abs(f.Start*SCALE - r.Start) < 1e-3 and abs(f.Finish*SCALE - r.Finish) < 1e-3, 'commitment changed'
-print('Solver budget per solve:', TIME_LIMIT_S, 's,', NUM_WORKERS, 'workers; OR-Tools', __import__('ortools').__version__)
+print('Solver budget per solve:', TIME_LIMIT_S, 's,', NUM_WORKERS, 'workers')
 
 
 # ====================================================================================================

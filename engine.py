@@ -1,7 +1,7 @@
-"""Scenario engine for the RushPlan app.
+"""Scenario engine for the Mai scheduling app.
 All scheduling is done by the validated notebook code in mai_sim.py. Each dataset gets its own copy of that
 module (load_simulator), so different users and datasets never share state."""
-import contextlib, hashlib, importlib.util, io, os, sys, tempfile, threading, time
+import shutil, contextlib, hashlib, importlib.util, io, os, sys, tempfile, threading, time
 from pathlib import Path
 import numpy as np, pandas as pd
 
@@ -32,7 +32,7 @@ def load_simulator(zip_bytes):
     with _LOAD_LOCK:
         work = Path(tempfile.mkdtemp(prefix=f'mai_{h}_'))
         zpath = work / 'dataset.zip'; zpath.write_bytes(zip_bytes)
-        old_cwd, old_env = os.getcwd(), {k: os.environ.get(k) for k in ('MAI_DATA_ZIP', 'MAI_WORKDIR')}
+        old_env = {k: os.environ.get(k) for k in ('MAI_DATA_ZIP', 'MAI_WORKDIR')}
         os.environ['MAI_DATA_ZIP'], os.environ['MAI_WORKDIR'] = str(zpath), str(work)
         name = f'mai_sim_{h}'
         try:
@@ -43,10 +43,15 @@ def load_simulator(zip_bytes):
         except Exception:
             sys.modules.pop(name, None); raise
         finally:
-            os.chdir(old_cwd)
+            shutil.rmtree(work, ignore_errors=True)
+            sys.modules.pop(name, None)
             for k, v in old_env.items():
                 if v is None: os.environ.pop(k, None)
                 else: os.environ[k] = v
+    for job in mod.order_records:
+        for stage in mod.route_for(job):
+            if not mod.eligible_machines(job, stage):
+                raise ValueError(f"No eligible machine for {job['Job_ID']} at {stage}.")
     return Simulator(mod, is_original=(zip_bytes == ORIGINAL_ZIP.read_bytes()))
 
 class Simulator:
@@ -140,6 +145,10 @@ class Simulator:
                                         'Run time (s)': round(time.time() - t0, 2), 'Notes': note})
                     except M.PlanFailure as e:
                         results.append({'Method': meth, 'Schedule check': 'NOT RUN', 'Notes': f'Solver found no schedule: {e.args[0].get("Primary_Status")}'})
+                    except ModuleNotFoundError as e:
+                        if e.name != 'ortools':
+                            raise
+                        results.append({'Method': meth, 'Schedule check': 'NOT RUN', 'Notes': 'OR-Tools is required.'})
                     except AssertionError as e:
                         results.append({'Method': meth, 'Schedule check': 'FAIL', 'Notes': str(e)})
             finally:
@@ -150,7 +159,7 @@ class Simulator:
                 'Custom dataset': not self.is_original, **state}
         return {'info': info, 'kpi': pd.DataFrame(results), 'schedules': schedules, 'arrival': arrival,
                 'release': rel, 'due': due, 'priority': {k: int(j['Priority']) for k, j in self.jobs.items()},
-                'machines': sorted(M.machine_map, key=lambda m: int(''.join(ch for ch in m if ch.isdigit()) or 0)),
+                'machines': sorted(M.machine_map, key=lambda m: (int(''.join(ch for ch in m if ch.isdigit()) or 0), m)),
                 'solver_log': pd.DataFrame(log)}
 
     # ---- extra analyses for the app ------------------------------------------------------------
@@ -179,7 +188,8 @@ class Simulator:
     def stages(self):
         """Process stages and their machines, in route order."""
         names = {'P1': 'Printing', 'P2': 'Dry lamination', 'P3': 'Extrusion', 'P4': 'Slitting', 'P5': 'Bag making'}
-        return [(p, names[p], list(self.M.process_to_machines[p])) for p in ['P1', 'P2', 'P3', 'P4', 'P5'] if p in self.M.process_to_machines]
+        return [(p, names.get(p, p), list(machines)) for p, machines in self.M.process_to_machines.items()
+                if machines and (p != 'P2b' or machines != self.M.process_to_machines.get('P2'))]
 
 def best_per_kpi(kpi):
     ok = kpi[kpi['Schedule check'] == 'PASS'] if 'Schedule check' in kpi else kpi.iloc[0:0]
@@ -188,102 +198,4 @@ def best_per_kpi(kpi):
         if ok.empty: break
         tgt = ok[col].min() if how == 'min' else ok[col].max()
         out[col] = (list(ok.loc[(ok[col] - tgt).abs() <= 0.01, 'Method']), tgt)
-    return out
-
-
-# =====================================================================================================
-# "Can we accept this order?": capable-to-promise with CP-SAT (lexicographic objectives)
-# =====================================================================================================
-def promise(sim, new_id, budget_s=30.0, requested_due=None):
-    """The new order `new_id` is released at its own order date ('today'). Using only the orders known today
-    (released by then), and the shop state reached with EDD up to today, solve:
-      SAFE : first keep the other orders' total lateness at its minimum, then finish the new order as early as possible;
-      RUSH : first finish the new order as early as possible, then minimise the other orders' lateness;
-      ASKED: (if requested_due is given and lies between them) meet requested_due, then minimise the others' lateness.
-    Each returned plan is checked with the thesis verifier."""
-    from ortools.sat.python import cp_model
-    M = sim.M; tick, SCALE = M.tick, M.SCALE
-    job = sim.jobs[new_id]; today = float(job['Release_Time'])
-    with sim.lock:
-        edd = M.run_simulation('EDD', 'EDD', new_id, today)
-        prefix = edd['schedule'].query('Start_Time < @today').copy()
-        visible = [j for j in M.order_records if float(j['Release_Time']) <= today + 1e-9]
-        rel = {j['Job_ID']: float(j['Release_Time']) for j in M.order_records}
-
-        def build():
-            model = cp_model.CpModel()
-            horizon = tick(today) + sum(max(tick(M.processing_minutes(j, k) + M.machine_map[k]['Setup_Time']) for k in M.eligible_machines(j, p))
-                                        for j in visible for p in M.route_for(j)) + max([0] + [tick(r.Finish_Time) - tick(today) for r in prefix.itertuples()]) + 1
-            mi = {m: [] for m in M.machine_map}; fixed, dec, final, delays = {}, [], {}, {}
-            for r in prefix.itertuples():
-                c = tick(r.Finish_Time); fixed[r.Job_ID, r.Operation_Index] = c
-                if c > tick(today): mi[r.Machine].append(model.new_fixed_size_interval_var(tick(today), c - tick(today), f'busy_{r.Machine}_{r.Job_ID}'))
-            for j in visible:
-                key = j['Job_ID']; earliest = tick(max(today, float(j['Release_Time']))); prev = earliest
-                for idx, proc in enumerate(M.route_for(j), 1):
-                    if (key, idx) in fixed: prev = fixed[key, idx]; continue
-                    s = model.new_int_var(earliest, horizon, f's_{key}_{idx}'); e = model.new_int_var(0, horizon, f'e_{key}_{idx}')
-                    model.add(s >= prev); alts = []
-                    for k in M.eligible_machines(j, proc):
-                        dur = tick(M.processing_minutes(j, k) + M.machine_map[k]['Setup_Time'])
-                        b = model.new_bool_var(f'u_{key}_{idx}_{k}'); alts.append(b)
-                        mi[k].append(model.new_optional_interval_var(s, dur, e, b, f'o_{key}_{idx}_{k}')); dec.append((b, key, idx, k, s, e))
-                    model.add_exactly_one(alts); prev = e
-                final[key] = prev
-                if key != new_id:
-                    delays[key] = model.new_int_var(0, horizon, f't_{key}')
-                    model.add_max_equality(delays[key], [0, prev - tick(j['Absolute_Due_Time'])])
-            for v in mi.values(): model.add_no_overlap(v)
-            return model, dec, final, delays
-
-        def solve(order, cap_new=None, floor_new=None):
-            model, dec, final, delays = build()
-            others = sum(delays.values()); new_end = final[new_id]
-            if cap_new is not None: model.add(new_end <= tick(cap_new))
-            if floor_new is not None: model.add(new_end >= floor_new)    # valid bound: nobody finishes it earlier than the rush plan
-            statuses = []
-            for n, target in enumerate(order):
-                expr = others if target == 'others' else new_end
-                model.minimize(expr); sol = cp_model.CpSolver()
-                sol.parameters.max_time_in_seconds = budget_s; sol.parameters.num_workers = 4
-                st_ = sol.solve(model); statuses.append(sol.status_name(st_))
-                if st_ not in (cp_model.OPTIMAL, cp_model.FEASIBLE): return None, statuses
-                val = int(sol.objective_value)
-                if n < len(order) - 1: model.add(expr <= val); model.clear_hints()
-                last = sol
-            rows = [[r.Job_ID, r.Operation_Index, r.Machine, tick(r.Start_Time), tick(r.Finish_Time)] for r in prefix.itertuples()]
-            for b, key, idx, k, s, e in dec:
-                if last.value(b): rows.append([key, idx, k, last.value(s), last.value(e)])
-            plan = pd.DataFrame(rows, columns=['Job_ID', 'Operation_Index', 'Machine', 'Start', 'Finish'])
-            plan[['Start', 'Finish']] = plan[['Start', 'Finish']] / SCALE
-            return plan, statuses
-
-        out = {'today': today, 'visible': [j['Job_ID'] for j in visible], 'later': sum(1 for t in rel.values() if t > today + 1e-9)}
-        for name, order in [('rush', ['new', 'others']), ('safe', ['others', 'new'])]:
-            floor = None
-            if name == 'safe' and out.get('rush_status', [''])[0] == 'OPTIMAL':
-                floor = tick(float(out['rush'][out['rush'].Job_ID == new_id].Finish.max())) - 1
-            plan, statuses = solve(order, floor_new=floor)
-            if plan is None: raise RuntimeError(f'The optimizer found no plan ({name}: {statuses}).')
-            out[name] = plan; out[name + '_status'] = statuses
-        out['proven'] = all(x == 'OPTIMAL' for k in ('safe_status', 'rush_status') for x in out[k])
-        req = requested_due
-        fin = lambda p: float(p[p.Job_ID == new_id].Finish.max())
-        if req is not None and fin(out['rush']) - 1e-6 <= req < fin(out['safe']) - 1e-6:
-            plan, statuses = solve(['others'], cap_new=req)
-            if plan is not None: out['asked'] = plan; out['asked_status'] = statuses
-    sub = {k: j for k, j in sim.jobs.items() if k in out['visible']}
-    with sim.lock:                                   # same thesis verifier, restricted to the orders known today
-        saved = M.order_records; M.order_records = [j for j in saved if j['Job_ID'] in sub]
-        try:
-            for name in ('safe', 'rush', 'asked'):
-                if name in out: M.verify_schedule(out[name], new_id, today, prefix, rel)
-        finally:
-            M.order_records = saved
-    for name in ('safe', 'rush', 'asked'):
-        if name in out:
-            p = out[name]
-            comp = p.groupby('Job_ID').Finish.max()
-            out[name + '_finish'] = float(comp[new_id])
-            out[name + '_late'] = {k: max(0.0, float(comp[k]) - float(sub[k]['Absolute_Due_Time'])) for k in comp.index if k != new_id}
     return out
