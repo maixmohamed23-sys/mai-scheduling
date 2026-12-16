@@ -1,4 +1,5 @@
 """Shared look and small helpers for the Mai app."""
+import base64
 import streamlit as st
 
 UNITS = {'days': (1 / 1440, 'days', '{:,.1f}'), 'hours': (1 / 60, 'h', '{:,.0f}'), 'minutes': (1.0, 'min', '{:,.0f}')}
@@ -18,7 +19,27 @@ def unit_label(unit):
 
 def css():
     st.markdown("""<style>
- .block-container {padding-top: 1.4rem; max-width: 1320px;}
+ .block-container {padding: 4.5rem clamp(1rem, 4vw, 4rem) 4rem; max-width: 1270px;}
+ [data-testid="stSidebar"] [data-testid="stButton"] button {justify-content:flex-start; padding-left:.9rem;}
+ [data-testid="stButton"] button[kind="primary"], [data-testid="stFormSubmitButton"] button[kind="primary"] {
+   background:#0f766e; color:white; border-color:#0f766e;
+ }
+ [data-testid="stButton"] button[kind="primary"]:hover, [data-testid="stFormSubmitButton"] button[kind="primary"]:hover {
+   background:#115e59; border-color:#115e59; color:white;
+ }
+ [data-testid="stVerticalBlockBorderWrapper"] > div {border-radius:16px;}
+ .mai-hero {position:relative; isolation:isolate; overflow:hidden; display:flex; align-items:end;
+   min-height:clamp(270px, 38vw, 420px); padding:clamp(1.5rem, 4vw, 3.6rem); border-radius:20px;
+   background:#0d2435; color:#fff; margin-bottom:1rem;}
+ .mai-hero img,.mai-hero video {position:absolute; inset:0; width:100%; height:100%; object-fit:cover; z-index:-3;}
+ .mai-hero video {z-index:-2;}
+ .mai-hero::before {content:""; position:absolute; inset:0; z-index:-1;
+   background:linear-gradient(90deg,rgba(8,24,39,.98),rgba(8,24,39,.88) 41%,rgba(8,24,39,.24));}
+ .mai-hero h1 {color:white; font-size:clamp(2rem, 4.5vw, 3.6rem); letter-spacing:-.045em;
+   line-height:1.03; margin:0; padding:0; max-width:640px; text-wrap:balance;}
+ .mai-hero p {margin:1.1rem 0 0; color:#e7f5f4; max-width:490px; font-size:clamp(.95rem, 1.5vw, 1.12rem);}
+ @media(prefers-reduced-motion:reduce){.mai-hero video{display:none}}
+ @media(max-width:560px){.mai-hero::before{background:rgba(8,24,39,.78)} .mai-hero{align-items:center;}}
  [data-testid="stSidebar"] {border-right:1px solid #c6d6df;}
  .mai-flow {overflow-x:auto;}
  @media(max-width:560px) {.mai-cards {grid-template-columns:1fr;} .mai-flow {display:block;}}
@@ -59,20 +80,21 @@ def cards(items):
     st.markdown("<div class='mai-cards'>" + html + '</div>', unsafe_allow_html=True)
 
 
-def welcome(root):
-    media = root / 'static' / 'factory.mp4'
-    video = (
-        '<video class="mai-hero-video" autoplay muted loop playsinline aria-hidden="true" '
-        'src="app/static/factory.mp4"></video>'
-        if media.is_file() else ''
-    )
+def welcome(root, *, play_motion=True):
+    photo = root / 'static' / 'factory.webp'
+    video = root / 'static' / 'factory.mp4'
+    media = ''
+    if photo.is_file():
+        encoded = base64.b64encode(photo.read_bytes()).decode('ascii')
+        media = f'<img src="data:image/webp;base64,{encoded}" alt="">'
+    if play_motion and video.is_file():
+        encoded = base64.b64encode(video.read_bytes()).decode('ascii')
+        media += ('<video autoplay muted loop playsinline aria-hidden="true" '
+                  f'src="data:video/mp4;base64,{encoded}"></video>')
     st.markdown(
-        '<style>.mai-hero{position:relative;overflow:hidden;padding:3rem 1.5rem}'
-        '.mai-hero-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.22}'
-        '.mai-hero-copy{position:relative;z-index:1}'
-        '@media(prefers-reduced-motion:reduce){.mai-hero-video{display:none}}</style>'
-        f'<div class="mai-welcome mai-hero">{video}<div class="mai-hero-copy">'
-        '<h3>Reschedule production when an urgent order arrives.</h3>'
-        '<p>Compare schedules, review delivery trade-offs, and export a plan for your team.</p>'
-        '</div></div>', unsafe_allow_html=True,
+        f'<section class="mai-hero">{media}<div>'
+        '<h1>Reschedule production when priorities change.</h1>'
+        '<p>See how an urgent order affects your factory, compare scheduling methods, '
+        'and export a plan your team can review.</p>'
+        '</div></section>', unsafe_allow_html=True,
     )

@@ -36,8 +36,10 @@ def render(sim, unit):
     st.session_state.setdefault('f_methods', ['EDD', 'Least Slack', E.CPSAT])
     st.session_state.setdefault('f_stress', False); st.session_state.setdefault('f_slack', -1.0); st.session_state.setdefault('f_budget', 12)
 
-    with st.sidebar.form('scenario'):
-        st.markdown('**Scenario**')
+    st.title('New scenario')
+    st.write('Choose the urgent order and compare how the factory could schedule the remaining work.')
+    with st.form('scenario', border=True):
+        st.subheader('Scenario setup')
         st.selectbox('Urgent order', labels, key='f_urgent')
         st.selectbox('Arrival input', ['Simulation day and time', 'Research fraction'], key='f_arrival_mode')
         st.number_input('Simulation day', min_value=0, value=0, key='f_day')
@@ -45,19 +47,17 @@ def render(sim, unit):
         st.selectbox('What matters most?', ['Reduce overall delay', 'Protect the urgent order', 'Finish production earlier'], key='f_goal')
         st.number_input('Research arrival fraction', min_value=0.0, step=0.05, key='f_fraction',
                   help='Share of the time between the order arriving and its due date. 0.20–0.95 reproduces the 944 original thesis scenarios.')
-        st.multiselect('Methods to compare', E.ALL_METHODS, key='f_methods')
-        with st.expander('Stress test & optimizer'):
+        with st.expander('Advanced settings'):
+            st.multiselect('Methods to compare', E.ALL_METHODS, key='f_methods')
             st.toggle("Change the urgent order's deadline", key='f_stress')
             st.number_input('Urgent slack at arrival (hours)', -240.0, 480.0, step=1.0, key='f_slack', help='Negative = cannot be on time even with no waiting.')
             st.slider('CP-SAT seconds per solve', 2, 30, key='f_budget', help='The thesis used 12 s.')
-        go = st.form_submit_button('Run scenario', type='primary', width='stretch')
+        go = st.form_submit_button('Run Comparison', type='primary', width='stretch')
 
-    st.title('What happens when an urgent order arrives?')
-    st.markdown("<p class='mai-note'>Pick an order to become urgent and when it arrives, or try an example. Each method reschedules the factory "
-                "from the <b>same state</b>, keeps work that has already started, and every schedule is checked automatically.</p>", unsafe_allow_html=True)
-    ex_cols = st.columns(len(EXAMPLES))
-    for col, name in zip(ex_cols, EXAMPLES if sim.is_original else []):
-        col.button(name, width='stretch', on_click=_apply_example, args=(name, sim), help=EXAMPLES[name]['note'])
+    if sim.is_original:
+        with st.expander('Try a research example'):
+            for col, name in zip(st.columns(len(EXAMPLES)), EXAMPLES):
+                col.button(name, width='stretch', on_click=_apply_example, args=(name, sim), help=EXAMPLES[name]['note'])
 
     if go or st.session_state.pop('run_now', False):
         if go: st.session_state.pop('example_note', None)
@@ -97,7 +97,7 @@ def render(sim, unit):
     res = st.session_state.get('res')
     if not res:
         if not st.session_state.get('welcomed'):
-            st.markdown("""<div class='mai-welcome'><h3>Welcome to the Mai Scheduling Simulator</h3><ol>
+            st.markdown("""<div class='mai-welcome'><h3>Welcome to RushPlan</h3><ol>
 <li><b>Try an example</b> with the buttons above, or choose your own scenario in the left panel.</li>
 <li><b>Compare methods</b>: simple dispatching rules, a priority rule, and an optimizer (CP-SAT).</li>
 <li><b>Explore the results</b>: plain-English explanation, charts, factory map, animated replay and a PDF report.</li></ol>
@@ -121,7 +121,20 @@ def _results(res, sim, unit):
                   'Protect the urgent order': 'Urgent order tardiness (min)',
                   'Finish production earlier': 'Makespan (min)'}[criterion]
         names, value = best[metric]
-        st.success(f"{criterion}. {' and '.join(names)}: {tfmt(value, unit)}.")
+        tie = ' · tied' if len(names) > 1 else ''
+        st.success(f"{' and '.join(names)} leads for this goal{tie}. {NICE[metric]}: {tfmt(value, unit)}.")
+        if len(names) == 1 and names[0] != 'EDD' and 'EDD' in set(ok.Method):
+            scores = ok.set_index('Method')
+            winner, baseline = scores.loc[names[0]], scores.loc['EDD']
+            changes = []
+            for column, label in [(TIME_COLS[0], 'total delay'), (TIME_COLS[1], 'urgent-order delay'),
+                                  (TIME_COLS[2], 'time to finish all orders')]:
+                delta = float(winner[column] - baseline[column])
+                if abs(delta) > .01:
+                    changes.append(f'{tfmt(abs(delta), unit)} {"less" if delta < 0 else "more"} {label}')
+            if changes:
+                st.caption('Compared with EDD: ' + ', '.join(changes) + '.')
+
         st.dataframe(ok.sort_values(metric)[['Method', *TIME_COLS[:3], 'On-time orders']], hide_index=True)
         items = []
         for lab, title in [('Total tardiness (min)', 'Lowest total lateness'), ('Urgent order tardiness (min)', 'Lowest urgent-order lateness'),
@@ -140,7 +153,7 @@ def _results(res, sim, unit):
                 + ''.join(f'<li>{b(p)}</li>' for p in pts) + '</ul></div>', unsafe_allow_html=True)
 
     options = list(res['schedules'])
-    tabs = st.tabs(['Comparison', 'Arrival curve', 'Schedules', 'Orders', 'Factory map', 'Table', '⬇Downloads'])
+    tabs = st.tabs(['Comparison', 'Arrival curve', 'Schedules', 'Orders', 'Factory map', 'Table', 'Downloads'])
     with tabs[0]:
         if len(ok): st.plotly_chart(C.kpi_bars(k, unit), width='stretch')
         st.caption('Lower is better for all three. Hover over a bar for the exact value.')
@@ -165,7 +178,21 @@ def _results(res, sim, unit):
             view = st.radio('View', ['Machine activity', 'Side by side', 'Animated replay'], horizontal=True, label_visibility='collapsed')
             if view == 'Machine activity':
                 m = st.selectbox('Method', options, key='m_gantt')
-                st.plotly_chart(C.gantt(res, m), width='stretch')
+                schedule = res['schedules'][m]
+                order_col, machine_col = st.columns(2)
+                orders = order_col.multiselect('Filter orders', sorted(schedule.Job_ID.unique()))
+                machines = machine_col.multiselect('Filter machines', res['machines'])
+                visible = schedule
+                if orders:
+                    visible = visible[visible.Job_ID.isin(orders)]
+                if machines:
+                    visible = visible[visible.Machine.isin(machines)]
+                if visible.empty:
+                    st.info('No scheduled operations match these filters.')
+                else:
+                    shown = dict(res, schedules={m: visible},
+                                 machines=[name for name in res['machines'] if name in set(visible.Machine)])
+                    st.plotly_chart(C.gantt(shown, m), width='stretch')
                 st.caption('Grey = work that had started before the urgent order arrived (kept unchanged). Black = the urgent order. Hover for details.')
             elif view == 'Side by side':
                 if len(options) < 2:
@@ -206,11 +233,11 @@ def _results(res, sim, unit):
                     st.session_state.pdf = (id(res), pm, R.build_pdf(res, pm))
             p = st.session_state.get('pdf')
             if p and p[0] == id(res):
-                d1.download_button(f'⬇Download PDF ({p[1]})', p[2], file_name=f"Mai_report_{i['Urgent order']}_{i['Arrival fraction']:.2f}.pdf",
+                d1.download_button(f'Download PDF ({p[1]})', p[2], file_name=f"RushPlan_report_{i['Urgent order']}_{i['Arrival fraction']:.2f}.pdf",
                                    mime='application/pdf', width='stretch', type='primary')
             d2.download_button('Schedules (CSV)', pd.concat(res['schedules'].values()).to_csv(index=False), file_name='schedules.csv', width='stretch')
         if options:
-            st.download_button('Export Schedule (Excel)', D.schedules_to_excel(res), file_name='mai_schedule.xlsx')
+            st.download_button('Export Schedule (Excel)', D.schedules_to_excel(res), file_name='rushplan_schedule.xlsx')
         d3.download_button('KPIs (CSV)', k.to_csv(index=False), file_name='kpis.csv', width='stretch')
 
 def _table(k, unit):

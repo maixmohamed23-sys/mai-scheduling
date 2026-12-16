@@ -15,7 +15,7 @@ from workspace import Workspace, member_for
 
 HERE = Path(__file__).resolve().parent
 ICON, LOGO = E.find_file('icon.png', 'assets'), E.find_file('logo_wide.png', 'assets')
-st.set_page_config(page_title='Mai Scheduling Simulator', page_icon=str(ICON) if ICON.is_file() else None, layout='wide')
+st.set_page_config(page_title='RushPlan | Production Scheduling', page_icon=str(ICON) if ICON.is_file() else None, layout='wide')
 if not E.ORIGINAL_ZIP.is_file():
     st.error('The original dataset file "Data for Flexible Packaging Scheduling.zip" is missing from the app files. '
              'Upload it to the GitHub repository (top level or a folder named data), then reload this page.')
@@ -61,27 +61,54 @@ def set_dataset(zip_bytes, name):
         st.session_state.pop(key, None)
     return True
 
-# ---------------- navigation ----------------
+PAGES = ('Home', 'Factory Data', 'New Scenario', 'Saved Scenarios', 'Thesis results', 'Help')
+st.session_state.setdefault('page', 'Home')
+
+def go_to(page_name):
+    st.session_state.page = page_name
+
 with st.sidebar:
-    if LOGO.is_file(): st.image(str(LOGO), width='stretch')
-    else: st.markdown('### Mai Scheduling')
-    page = st.radio('Navigation', ['Home', 'Factory Data', 'New Scenario', 'Saved Scenarios', 'Thesis results', 'Help'], key='page')
-    unit = st.segmented_control('Time units', ['days', 'hours', 'minutes'], default='days', key='unit') or 'days'
+    st.markdown('### RushPlan')
+    st.caption('Production scheduling')
+    for destination in PAGES:
+        st.button(destination, key=f'nav_{destination}',
+                  type='primary' if st.session_state.page == destination else 'tertiary',
+                  use_container_width=True, on_click=go_to, args=(destination,))
+    st.divider()
     st.caption(st.session_state.zip_name)
-    st.caption(f'{len(sim.jobs)} orders | {len(sim.M.machine_map)} machines')
+    st.caption(f'{len(sim.jobs)} orders · {len(sim.M.machine_map)} machines')
     if member:
-        st.caption(f'{member.factory} | {member.role}')
+        st.caption(f'{member.factory} · {member.role}')
         st.button('Sign out', on_click=st.logout)
 
+page = st.session_state.page
+unit = st.session_state.get('unit_preference', 'days')
+if page in ('New Scenario', 'Thesis results'):
+    def update_unit():
+        st.session_state.unit_preference = st.session_state.unit_picker
+
+    with st.sidebar:
+        unit = st.segmented_control('Time units', ['days', 'hours', 'minutes'],
+                                    default=unit, key='unit_picker', on_change=update_unit) or unit
+
 if page == 'Home':
-    ui.welcome(HERE)
-    demo, private = st.columns(2)
+    ui.welcome(HERE, play_motion=not st.session_state.get('pause_hero', False))
+    st.toggle('Pause background motion', key='pause_hero')
+    demo, private = st.columns(2, gap='medium')
+
     def start_demo():
         set_dataset(E.ORIGINAL_ZIP.read_bytes(), 'Demo data · Tarigan, 2025')
         page_run._apply_example('The J7 problem', demo_sim())
-        st.session_state.page = 'New Scenario'
-    demo.button('Try Demo', type='primary', on_click=start_demo)
-    private.button('Use My Factory Data', on_click=lambda: st.session_state.update(page='Factory Data'))
+        go_to('New Scenario')
+
+    with demo, st.container(border=True):
+        st.markdown('### Run the research demo')
+        st.write('Compare what happens to the production plan when an urgent order arrives.')
+        st.button('Try Demo', type='primary', use_container_width=True, on_click=start_demo)
+    with private, st.container(border=True):
+        st.markdown('### Plan with your factory data')
+        st.write('Set up your machines, routes, and orders in your factory workspace.')
+        st.button('Use My Factory Data', use_container_width=True, on_click=go_to, args=('Factory Data',))
 
 elif page == 'New Scenario':
     page_run.render(sim, unit)
@@ -123,7 +150,7 @@ elif page == 'Saved Scenarios':
                             if k.startswith('f_'):
                                 st.session_state[k] = v
                         st.session_state.f_arrival_mode = 'Research fraction'
-                        st.session_state.page = 'New Scenario'
+                        go_to('New Scenario')
                 st.button('Open as new draft', key=f'open_{key}', on_click=reopen, args=(dataset, payload))
                 if member.role == 'reviewer' and not reviewed:
                     if st.button('Approve this saved schedule', key=f'approve_{key}'):
@@ -246,4 +273,4 @@ else:
 
 **Validity.** The scheduling code in this app is based on the thesis notebook, and an automatic test confirms that the app reproduces the saved thesis results.
 """)
-    st.caption('Mai Scheduling Simulator · thesis: AI-Driven Production Planning and Scheduling Simulator')
+    st.caption('RushPlan · thesis: AI-Driven Production Planning and Scheduling Simulator')
