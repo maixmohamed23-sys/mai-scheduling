@@ -42,8 +42,9 @@ except (FileNotFoundError, st.errors.StreamlitSecretNotFoundError):
     settings = {}
     auth = {}
 login_ready = all(auth.get(key) for key in ('client_id', 'client_secret', 'server_metadata_url', 'redirect_uri', 'cookie_secret'))
+signed_in = login_ready and bool(getattr(st.user, 'is_logged_in', False))
 configured = bool(settings.get('db_path') and settings.get('members'))
-member = member_for(st.user.get('sub'), settings.get('members', {})) if configured and st.user.is_logged_in else None
+member = member_for(st.user.get('sub'), settings.get('members', {})) if configured and signed_in else None
 identity = (member.subject, member.factory, member.role) if member else None
 if st.session_state.get('workspace_identity') != identity:
     st.session_state.clear()
@@ -82,7 +83,7 @@ with st.sidebar:
     st.caption(f'{len(sim.jobs)} orders · {len(sim.M.machine_map)} machines')
     if member:
         st.caption(f'{member.factory} · {member.role}')
-    if st.user.is_logged_in:
+    if signed_in:
         st.button('Sign out', on_click=st.logout)
     elif login_ready:
         st.button('Sign in', on_click=st.login, use_container_width=True)
@@ -179,7 +180,7 @@ elif page == 'Factory Data':
           <p>Manage your machines, routes, and orders to run production scenarios.</p>
         </section>
         """, unsafe_allow_html=True)
-        if st.user.is_logged_in:
+        if signed_in:
             st.info('Ask your workspace administrator to assign this account to a factory.')
         elif login_ready:
             st.button('Sign in to your factory', type='primary', on_click=st.login)
