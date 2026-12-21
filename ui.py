@@ -19,6 +19,19 @@ def unit_label(unit):
 
 def css():
     st.markdown("""<style>
+ .stApp, [data-testid="stHeader"] {background:#f2f7fa;}
+ [data-testid="stSidebar"] {background:linear-gradient(162deg,#132d43,#0a2132 73%);}
+ [data-testid="stSidebar"] h3 {color:#f8fcff;}
+ [data-testid="stSidebar"] [data-testid="stCaptionContainer"] p,
+ [data-testid="stSidebar"] [data-testid="stWidgetLabel"] p {color:#b9d4df;}
+ [data-testid="stSidebar"] [data-testid="stButton"] button {color:#eef7fc;}
+ [data-testid="stSidebar"] [data-testid="stButton"] button[kind="tertiary"]:hover {background:#25475e;color:#fff;}
+ [data-testid="stSidebar"] [data-testid="stButton"] button[kind="secondary"] {background:#19374e;border-color:#527589;}
+ [data-testid="stSidebar"] [data-testid="stButton"] button:disabled {color:#b9d4df;}
+ .mai-access {padding:clamp(1.4rem,3vw,2.8rem);margin:0 0 1.2rem;border-radius:20px;background:linear-gradient(120deg,#123149,#087f75);color:#eaf8fb;}
+ .mai-access h2 {color:#fff;margin:0;padding:0;}
+ .mai-access p {margin:.65rem 0 0;}
+
  .block-container {padding: 4.5rem clamp(1rem, 4vw, 4rem) 4rem; max-width: 1270px;}
  [data-testid="stSidebar"] [data-testid="stButton"] button {justify-content:flex-start; padding-left:.9rem;}
  [data-testid="stButton"] button[kind="primary"], [data-testid="stFormSubmitButton"] button[kind="primary"] {

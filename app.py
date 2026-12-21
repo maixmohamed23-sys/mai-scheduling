@@ -37,8 +37,11 @@ def get_sim(key, zip_bytes):
 
 try:
     settings = st.secrets.get('mai_workspace', {})
+    auth = st.secrets.get('auth', {})
 except (FileNotFoundError, st.errors.StreamlitSecretNotFoundError):
     settings = {}
+    auth = {}
+login_ready = all(auth.get(key) for key in ('client_id', 'client_secret', 'server_metadata_url', 'redirect_uri', 'cookie_secret'))
 configured = bool(settings.get('db_path') and settings.get('members'))
 member = member_for(st.user.get('sub'), settings.get('members', {})) if configured and st.user.is_logged_in else None
 identity = (member.subject, member.factory, member.role) if member else None
@@ -79,7 +82,13 @@ with st.sidebar:
     st.caption(f'{len(sim.jobs)} orders · {len(sim.M.machine_map)} machines')
     if member:
         st.caption(f'{member.factory} · {member.role}')
+    if st.user.is_logged_in:
         st.button('Sign out', on_click=st.logout)
+    elif login_ready:
+        st.button('Sign in', on_click=st.login, use_container_width=True)
+    else:
+        st.button('Factory sign-in', disabled=True, use_container_width=True)
+        st.caption('Demo mode · sign-in setup pending')
 
 page = st.session_state.page
 unit = st.session_state.get('unit_preference', 'days')
@@ -164,10 +173,20 @@ elif page == 'Thesis results':
 elif page == 'Factory Data':
     st.title('Factory data')
     if not member:
-        if configured and not st.user.is_logged_in:
-            st.button('Sign in to your factory', on_click=st.login)
+        st.markdown("""
+        <section class="mai-access">
+          <h2>Your factory workspace</h2>
+          <p>Manage your machines, routes, and orders to run production scenarios.</p>
+        </section>
+        """, unsafe_allow_html=True)
+        if st.user.is_logged_in:
+            st.info('Ask your workspace administrator to assign this account to a factory.')
+        elif login_ready:
+            st.button('Sign in to your factory', type='primary', on_click=st.login)
         else:
-            st.info('Private factory access is available once your administrator configures hosting and membership.')
+            st.button('Sign in to your factory', disabled=True)
+            st.caption('This preview uses demo data. Factory sign-in needs an identity provider configured in Streamlit Secrets.')
+        st.button('Back to Home', on_click=go_to, args=('Home',))
         st.stop()
     st.subheader('1. Download the factory workbook')
     st.download_button('Download factory template', D.factory_template(E.ORIGINAL_ZIP.read_bytes()),
