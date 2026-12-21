@@ -182,6 +182,7 @@ elif page == 'Factory Data':
         """, unsafe_allow_html=True)
         if signed_in:
             st.info('Ask your workspace administrator to assign this account to a factory.')
+            st.code(st.user.get('sub', ''), language=None)
         elif login_ready:
             st.button('Sign in to your factory', type='primary', on_click=st.login)
         else:
